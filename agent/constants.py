@@ -67,6 +67,11 @@ SYNC_INTERVAL_SECONDS: int = 3600
 # one-shot, the hourly timer is unaffected. See the module docstring above.
 STARTUP_SYNC_DELAY_SECONDS: int = 15
 
+# How often the program asks the site «did the owner press «Синхронизировать» there?» (GET /api/agent/sync-request).
+# A cheap authenticated GET with no MT5 work; a press on the site starts a sync within about this long. The server's
+# `agent:sync_poll` bucket allows 240/hour per profile, so one computer at 60s uses a quarter of it.
+SITE_SYNC_POLL_SECONDS: int = 60
+
 # The agent-side transcription of `AGENT_STALE_AFTER_HOURS` in
 # src/lib/constants/agent.ts, the value the SITE actually reads and acts on. Change
 # both together.

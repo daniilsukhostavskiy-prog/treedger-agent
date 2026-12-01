@@ -287,6 +287,26 @@ class ApiClient:
         return AccountsFetchResult(token=token, accounts=accounts)
 
     # -----------------------------------------------------------------
+    # Site-requested sync: GET /api/agent/sync-request
+    # -----------------------------------------------------------------
+
+    def fetch_sync_request(self) -> bool:
+        """
+        Whether the owner pressed «Синхронизировать» on the site since this program's last run. Never rotates the
+        token (only `fetch_accounts` does) and never clears the request (the server clears it when the run's
+        `fetch_accounts` arrives). A server that does not know this route (404) simply means «no request».
+        """
+        try:
+            body = self._request("GET", "/api/agent/sync-request")
+        except AgentUnauthorizedError:
+            raise
+        except AgentApiError as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+        return isinstance(body, dict) and body.get("sync") is True
+
+    # -----------------------------------------------------------------
     # Trades: POST /api/agent/trades
     # -----------------------------------------------------------------
 

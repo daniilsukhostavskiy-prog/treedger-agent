@@ -134,6 +134,7 @@ logger = logging.getLogger(__name__)
 
 _POLL_INTERVAL_MS = 100
 _SYNC_INTERVAL_MS = constants.SYNC_INTERVAL_SECONDS * 1000
+_SITE_POLL_INTERVAL_MS = constants.SITE_SYNC_POLL_SECONDS * 1000
 _STARTUP_SYNC_DELAY_MS = constants.STARTUP_SYNC_DELAY_SECONDS * 1000
 
 # quick 260926-ieo — derived from agent/audio_mute.py's own cadence constants, never a
@@ -235,6 +236,9 @@ class AgentWindow:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(_POLL_INTERVAL_MS, self._poll_queue)
         self._schedule_periodic_sync()
+        # «Синхронизировать» pressed on the site: a short poll asks the server once a minute.
+        self._site_poll_in_flight = False
+        self.root.after(_SITE_POLL_INTERVAL_MS, self._on_site_poll_tick)
         # One sync shortly after the window opens, however it was launched (quick
         # 260925-qhs — implements Phase 40 D-21's premise; never tied to --minimized).
         self.root.after(_STARTUP_SYNC_DELAY_MS, self._on_startup_sync)
@@ -797,6 +801,9 @@ class AgentWindow:
                 if isinstance(event, _TrayCommand):
                     self._handle_tray_command(event.command)
                     continue
+                if isinstance(event, _SitePollFinished):
+                    self._site_poll_in_flight = False
+                    continue
                 if isinstance(event, _LoginFailedSignal):
                     self._run_login_failures.append(event.mt_login or "?")
                     continue
@@ -853,6 +860,32 @@ class AgentWindow:
         if not self._sync_in_flight:
             self._on_refresh_clicked()
         self._schedule_periodic_sync()
+
+    def _on_site_poll_tick(self) -> None:
+        """
+        Main-thread `root.after` callback, once per `constants.SITE_SYNC_POLL_SECONDS`: when paired, idle and no poll
+        is already out, asks the server on a short-lived thread whether the owner pressed «Синхронизировать» on the
+        site. A «yes» comes back through the queue as the same `tray.CMD_SYNC_NOW` command the tray menu sends, so
+        `_on_refresh_clicked` stays the ONE place that starts a sync worker. Always reschedules itself.
+        """
+        if self._client is not None and not self._sync_in_flight and not self._site_poll_in_flight:
+            self._site_poll_in_flight = True
+            threading.Thread(target=self._site_poll_worker, args=(self._client,), daemon=True).start()
+        self.root.after(_SITE_POLL_INTERVAL_MS, self._on_site_poll_tick)
+
+    def _site_poll_worker(self, client: "api_client.ApiClient") -> None:
+        """Worker thread: one GET, then only `self._queue.put` (never a widget). Any failure is just «no request»: a
+        401 is left to the next real sync run, which owns the re-pairing path."""
+        try:
+            if client.fetch_sync_request():
+                logger.info("site requested a sync")
+                self._queue.put(_TrayCommand(tray.CMD_SYNC_NOW))
+        except api_client.AgentApiError as exc:
+            logger.debug("site sync poll failed: %s", exc)
+        except Exception:  # noqa: BLE001 — a poll must never take the program down
+            logger.exception("site sync poll: unexpected error")
+        finally:
+            self._queue.put(_SitePollFinished())
 
     def _on_startup_sync(self) -> None:
         """
@@ -1090,6 +1123,11 @@ class _TrayCommand:
     """
 
     command: str
+
+
+@dataclass(frozen=True)
+class _SitePollFinished:
+    """Queue-only marker: the site-sync poll thread is done, so the next tick may start another."""
 
 
 @dataclass(frozen=True)

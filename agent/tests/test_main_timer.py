@@ -533,3 +533,59 @@ def test_autostart_toggle_shows_the_verified_state_not_the_requested_one(
     window._on_autostart_toggled()
 
     assert window._autostart_var.get() is False
+
+
+# ---------------------------------------------------------------------------
+# «Синхронизировать» pressed on the site — the short poll (GET /api/agent/sync-request)
+# ---------------------------------------------------------------------------
+
+
+class _PollClient:
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+
+    def fetch_sync_request(self) -> bool:
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        return bool(self.answer)
+
+
+def test_site_poll_yes_queues_the_tray_sync_command_then_the_finished_marker() -> None:
+    from agent import tray
+
+    window, _root = _make_bare_window()
+    window._site_poll_worker(_PollClient(True))  # type: ignore[arg-type]
+    events = _drain(window)
+    assert events == [main._TrayCommand(tray.CMD_SYNC_NOW), main._SitePollFinished()]
+
+
+def test_site_poll_no_or_failure_queues_only_the_finished_marker() -> None:
+    for answer in (False, api_client.AgentApiError("down", status_code=503), api_client.AgentUnauthorizedError("x", status_code=401)):
+        window, _root = _make_bare_window()
+        window._site_poll_worker(_PollClient(answer))  # type: ignore[arg-type]
+        assert _drain(window) == [main._SitePollFinished()]
+
+
+def test_site_poll_tick_starts_one_thread_only_when_paired_idle_and_no_poll_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    _ThreadRecorder.instances.clear()
+    _TIMELINE.clear()
+    monkeypatch.setattr(main.threading, "Thread", _ThreadRecorder)
+
+    window, root = _make_bare_window()
+    window._client = object()  # type: ignore[assignment]
+    window._site_poll_in_flight = False
+    window._on_site_poll_tick()
+    assert len(_ThreadRecorder.instances) == 1 and window._site_poll_in_flight
+    window._on_site_poll_tick()  # a poll is still out → no second thread
+    assert len(_ThreadRecorder.instances) == 1
+
+    window._site_poll_in_flight = False
+    window._sync_in_flight = True  # a sync is running → no poll
+    window._on_site_poll_tick()
+    window._sync_in_flight = False
+    window._client = None  # not paired → no poll
+    window._on_site_poll_tick()
+    assert len(_ThreadRecorder.instances) == 1
+    # Always reschedules itself, at the constant's interval.
+    assert [d for d, _cb in root.after_calls] == [main._SITE_POLL_INTERVAL_MS] * 4
+    assert main._SITE_POLL_INTERVAL_MS == constants.SITE_SYNC_POLL_SECONDS * 1000

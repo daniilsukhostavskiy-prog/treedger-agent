@@ -389,3 +389,28 @@ def test_no_conditional_node_in_module_reads_the_build_version_constant() -> Non
         f"(found {len(offending_nodes)} offending node(s)) — it is a diagnostic "
         "fact, not a control value."
     )
+
+
+# ---------------------------------------------------------------------------
+# Site-requested sync: GET /api/agent/sync-request
+# ---------------------------------------------------------------------------
+
+def test_fetch_sync_request_reads_the_flag_with_the_bearer_token(fake_requests) -> None:
+    session = fake_requests([_FakeResponse(200, json_body={"sync": True}), _FakeResponse(200, json_body={"sync": False})])
+    client = api_client.ApiClient("https://treedger.com", token="tok")
+    assert client.fetch_sync_request() is True
+    assert client.fetch_sync_request() is False
+    assert session.calls[0]["method"] == "GET"
+    assert session.calls[0]["url"] == "https://treedger.com/api/agent/sync-request"
+    assert session.calls[0]["headers"]["Authorization"] == "Bearer tok"
+
+
+def test_fetch_sync_request_treats_an_unknown_route_as_no_request(fake_requests) -> None:
+    fake_requests([_FakeResponse(404, json_body={"error": "not_found"})])
+    assert api_client.ApiClient("https://treedger.com", token="tok").fetch_sync_request() is False
+
+
+def test_fetch_sync_request_never_hides_a_401(fake_requests) -> None:
+    fake_requests([_FakeResponse(401, json_body={"error": "rejected"})])
+    with pytest.raises(api_client.AgentUnauthorizedError):
+        api_client.ApiClient("https://treedger.com", token="tok").fetch_sync_request()
