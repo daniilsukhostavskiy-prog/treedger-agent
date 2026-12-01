@@ -682,6 +682,10 @@ def run_sync(
     # exists to survive. This also happens BEFORE any cancel check, so a cancelled run
     # never loses the rotated token.
     config_store.save_token(fetch_result.token)
+    # The in-memory client must switch to the rotated token too. Without this the long-running program kept sending
+    # the token it was started with: the first run worked, the next hourly run arrived after the server's 10-minute
+    # grace window, got 401, the stored token was cleared — and the next launch asked for a new pairing code.
+    client.token = fetch_result.token
     # Counts only — never the account dicts (they carry the investor password).
     logger.info("run_sync: server returned %d account(s)", len(fetch_result.accounts))
     _stage(STAGE_FETCH_ACCOUNTS, STAGE_DONE, detail=str(len(fetch_result.accounts)))

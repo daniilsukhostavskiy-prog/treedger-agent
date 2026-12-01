@@ -2038,3 +2038,17 @@ class TestAgentFolderStructuralAudit:
         assert _lock_ordering_offenders([violating_main]), (
             "a config_store call reached before the lock must be reported"
         )
+
+
+def test_rotated_token_replaces_the_in_memory_client_token(stub_bridge, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: the next hourly run must send the rotated token, not the one the program started with.
+    Otherwise it lands after the server's grace window, gets 401, and the program asks for a new pairing code."""
+    from agent import config_store
+
+    monkeypatch.setattr(config_store, "save_token", lambda _token: None)
+    client = _empty_fetch_client()
+    client.token = "old"  # type: ignore[attr-defined]
+
+    sync.run_sync(client, _Reporter())
+
+    assert client.token == "tok"  # type: ignore[attr-defined]
