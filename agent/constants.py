@@ -2,20 +2,29 @@
 agent/constants.py — the periodic-sync and staleness tuning constants, and ONLY those
 tuning constants.
 
-This module holds exactly three module-level values: the fixed periodic-sync interval,
-the one-shot startup-sync delay, and the silence threshold the SITE uses to flag a
-stale agent. It has no imports at all — it is a leaf module, checked by an `ast`
+This module holds only tuning values: the fixed periodic-sync interval, the one-shot
+startup-sync delay, the site-poll interval, the «just synced» window, and the silence
+threshold the SITE uses to flag a stale agent.
+
+DAILY, NOT HOURLY (owner, 2026-12-03)
+----------------------------------------------------------------------------------
+The periodic sync was hourly. Most owners turn the computer on when they want fresh
+trades, so the program now syncs once when it starts, then once a day while it keeps
+running, and whenever the owner asks: «Синхронизировать сейчас» in the tray, the button
+in the window, or «Синхронизировать» on the site (which also starts the program through
+the treedger:// link — see `agent/main.py`'s `is_sync_link_launch`). The site's
+«Нет связи» notice moved from 36 to 72 hours in the same change. It has no imports at all — it is a leaf module, checked by an `ast`
 audit, so nothing that reads these numbers can ever drag in anything else
 transitively.
 
 `STARTUP_SYNC_DELAY_SECONDS` (quick 260925-qhs)
 ----------------------------------------------------------------------------------
 Phase 40's D-21 assumed "the startup sync already happens when the window opens" —
-in code, nothing synced until the first hourly tick. This delay implements that
+in code, nothing synced until the first periodic tick. This delay implements that
 premise: one sync starts by itself this many seconds after the window opens. It runs
 however the program was launched — never tied to `--minimized` and never tied to the
 autostart checkbox, so the minimized flag keeps changing only the initial window
-state. It is a ONE-SHOT: the hourly timer's own first tick still fires one full
+state. It is a ONE-SHOT: the periodic timer's own first tick still fires one full
 interval after launch (PKG40-15), it does not move.
 
 WHY THESE LIVE HERE AND NOT AS A CONFIG.JSON KEY
@@ -59,12 +68,12 @@ working constants here for tidiness alone, so close to this folder moving to
 its own repository, is out of scope. Do not "finish the job" by migrating them.
 """
 
-# A fixed one-hour periodic sync, always, while the program's window is open —
-# never tied to the autostart checkbox. See the module docstring above for why.
-SYNC_INTERVAL_SECONDS: int = 3600
+# A fixed once-a-day periodic sync, always, while the program is running — never tied
+# to the autostart checkbox. See the module docstring above for why.
+SYNC_INTERVAL_SECONDS: int = 24 * 60 * 60
 
 # One sync this many seconds after the window opens, however it was launched — a
-# one-shot, the hourly timer is unaffected. See the module docstring above.
+# one-shot, the periodic timer is unaffected. See the module docstring above.
 STARTUP_SYNC_DELAY_SECONDS: int = 15
 
 # How often the program asks the site «did the owner press «Синхронизировать» there?» (GET /api/agent/sync-request).
@@ -75,4 +84,9 @@ SITE_SYNC_POLL_SECONDS: int = 60
 # The agent-side transcription of `AGENT_STALE_AFTER_HOURS` in
 # src/lib/constants/agent.ts, the value the SITE actually reads and acts on. Change
 # both together.
-AGENT_SILENCE_THRESHOLD_HOURS: int = 36
+AGENT_SILENCE_THRESHOLD_HOURS: int = 72
+
+# A «Синхронизировать» press on the site is skipped when a sync finished less than this long ago. The site's button
+# both queues a request (picked up by the 60s poll) and opens the treedger:// link (which syncs at once), so without
+# this the same press would run two syncs back to back.
+RECENT_SYNC_SKIP_SECONDS: int = 5 * 60

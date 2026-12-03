@@ -145,6 +145,24 @@ def test_main_touches_nothing_when_lock_not_acquired(monkeypatch: pytest.MonkeyP
     assert tk_constructor_calls == []
 
 
+def test_is_sync_link_launch_recognises_exactly_the_sync_link() -> None:
+    for argv in (["treedger://sync"], ["treedger://sync/"], ["TREEDGER://SYNC"], ["--minimized", "treedger://sync"]):
+        assert main.is_sync_link_launch(argv), argv
+    for argv in ([], ["--minimized"], ["treedger://"], ["treedger://sync?x=1"], ["treedger://other"], ["https://treedger.com"]):
+        assert not main.is_sync_link_launch(argv), argv
+
+
+def test_second_copy_from_the_sync_link_asks_the_running_one_to_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(main.single_instance, "acquire_single_instance_lock", lambda: False)
+    calls: "list[str]" = []
+    monkeypatch.setattr(main.single_instance, "raise_existing_window", lambda: calls.append("raise") or True)
+    monkeypatch.setattr(main.single_instance, "request_sync_in_existing", lambda: calls.append("sync") or True)
+    monkeypatch.setattr(main.sys, "argv", ["Treedger.exe", "treedger://sync"])
+
+    assert main.main() is None
+    assert calls == ["sync"]
+
+
 # ---------------------------------------------------------------------------
 # Structural: agent/main.py never imports argparse (see parse_argv's own
 # docstring for why argparse is the wrong tool here).

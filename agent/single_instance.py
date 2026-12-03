@@ -85,7 +85,7 @@ import ctypes
 from ctypes import wintypes
 from typing import Optional
 
-from agent.tray import SHOW_WINDOW_MESSAGE_NAME, TRAY_WINDOW_CLASS
+from agent.tray import SHOW_WINDOW_MESSAGE_NAME, SHOW_WINDOW_WPARAM_SYNC, TRAY_WINDOW_CLASS
 
 try:
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -178,7 +178,7 @@ def acquire_single_instance_lock() -> bool:
     return ctypes.get_last_error() != _ERROR_ALREADY_EXISTS
 
 
-def _raise_via_tray_window() -> Optional[bool]:
+def _raise_via_tray_window(wparam: int = 0) -> Optional[bool]:
     """
     The tray-window raise path (quick 260926-ieo) — see the module docstring's
     "RAISING A WITHDRAWN WINDOW" section. Returns `True`/`False` when a tray window WAS
@@ -204,9 +204,25 @@ def _raise_via_tray_window() -> Optional[bool]:
             # module docstring: "the message is still posted (best effort)").
             pass
 
-        return bool(_user32.PostMessageW(hwnd, msg_id, 0, 0))
+        return bool(_user32.PostMessageW(hwnd, msg_id, wparam, 0))
     except Exception:
         return False
+
+
+def request_sync_in_existing() -> bool:
+    """
+    Best-effort, never raises: asks the FIRST instance to run a sync — what a second copy started through the
+    treedger://sync link does instead of raising the window. Posts the same registered message as the raise path,
+    with `SHOW_WINDOW_WPARAM_SYNC` as its wParam, to the first instance's tray window. When no tray window can be
+    found (the tray failed to start, or the first instance is an older build without one), falls back to raising the
+    window, so the click still visibly did something.
+    """
+    if _kernel32 is None or _user32 is None:
+        return False
+    tray_result = _raise_via_tray_window(SHOW_WINDOW_WPARAM_SYNC)
+    if tray_result is not None:
+        return tray_result
+    return raise_existing_window()
 
 
 def raise_existing_window() -> bool:

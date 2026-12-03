@@ -550,13 +550,48 @@ class _PollClient:
         return bool(self.answer)
 
 
-def test_site_poll_yes_queues_the_tray_sync_command_then_the_finished_marker() -> None:
-    from agent import tray
-
+def test_site_poll_yes_queues_the_site_request_then_the_finished_marker() -> None:
     window, _root = _make_bare_window()
     window._site_poll_worker(_PollClient(True))  # type: ignore[arg-type]
     events = _drain(window)
-    assert events == [main._TrayCommand(tray.CMD_SYNC_NOW), main._SitePollFinished()]
+    assert events == [main._SiteSyncRequested(), main._SitePollFinished()]
+
+
+def _site_request_window(*, in_flight: bool, finished_ago: "float | None") -> "tuple[main.AgentWindow, list[str]]":
+    window, _root = _make_bare_window(sync_in_flight=in_flight)
+    window._last_sync_finished_at = None if finished_ago is None else main.time.monotonic() - finished_ago
+    calls: "list[str]" = []
+    window._on_refresh_clicked = lambda: calls.append("sync")  # type: ignore[method-assign]
+    return window, calls
+
+
+def test_site_request_runs_a_sync_when_idle_and_no_recent_sync() -> None:
+    for finished_ago in (None, constants.RECENT_SYNC_SKIP_SECONDS + 1):
+        window, calls = _site_request_window(in_flight=False, finished_ago=finished_ago)
+        window._on_site_sync_requested()
+        assert calls == ["sync"]
+
+
+def test_site_request_is_skipped_while_a_sync_runs_or_right_after_one() -> None:
+    for in_flight, finished_ago in ((True, None), (False, 10.0)):
+        window, calls = _site_request_window(in_flight=in_flight, finished_ago=finished_ago)
+        window._on_site_sync_requested()
+        assert calls == []
+
+
+def test_sync_finished_marker_records_when_the_run_ended() -> None:
+    window, _root = _make_bare_window(sync_in_flight=True)
+    window._last_sync_finished_at = None
+    window._evaluate_attention = lambda: None  # type: ignore[method-assign]
+    window._queue.put(main._SyncFinishedSentinel())
+    window._poll_queue()
+    assert window._sync_in_flight is False
+    assert window._last_sync_finished_at is not None
+
+
+def test_sync_interval_is_one_day_and_silence_threshold_three_days() -> None:
+    assert constants.SYNC_INTERVAL_SECONDS == 24 * 60 * 60
+    assert constants.AGENT_SILENCE_THRESHOLD_HOURS == 72
 
 
 def test_site_poll_no_or_failure_queues_only_the_finished_marker() -> None:

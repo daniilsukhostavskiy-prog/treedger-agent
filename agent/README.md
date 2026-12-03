@@ -223,13 +223,22 @@ program starts automatically when you log into Windows. It carries no second mea
 it does not change how often the program syncs.
 
 About 15 seconds after the window opens (or the tray icon appears), the program starts
-one sync by itself, and then syncs once an hour after that — however it was launched,
+one sync by itself, and then syncs once a day after that (owner decision 2026-12-03; it
+was hourly) — however it was launched,
 manually or via autostart, in the tray or with its window open. `--minimized` (what
 autostart passes) changes only the program's initial visibility — see "Tray icon and MT5
 sounds" above for exactly what it now means. Together that makes the unattended chain:
 log into Windows → the program appears only as a tray icon → it syncs ~15 s later,
 starting MetaTrader 5 minimised if it is not running (with its own sounds muted, unless
-you turned that off) → every hour after that.
+you turned that off) → once a day after that.
+
+**The site's «Синхронизировать» button** (since 0.5.0) does two things at once: it queues a
+request the running program picks up within a minute, and it opens the `treedger://sync`
+link. The installer registers that link for `Treedger.exe`, so the browser asks «Open
+Treedger?» and then either starts the program (in the tray; it syncs ~15 s later) or, if it
+is already running, the new copy asks the running one to sync at once and exits. A press
+right after a sync (5 minutes) does not start a second one. The link carries no data: only
+exactly `treedger://sync` is recognised, anything else is ignored.
 
 How it works (quick 260925-qhs): autostart is ONE per-user registry value,
 `TreedgerAgent`, under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, with the data

@@ -31,7 +31,7 @@ top of the one file where it matters:
   - The Tk main thread drains that queue on a `root.after(100, self._poll_queue)`
     timer. Only `_poll_queue` (and the methods it calls: `_dispatch` → `_render`)
     ever folds an event through `ui_state.reduce()` and touches a widget.
-  - `AgentWindow._on_periodic_tick` (the hourly sync timer) is ALSO a
+  - `AgentWindow._on_periodic_tick` (the daily periodic sync timer) is ALSO a
     `root.after` callback, exactly like `_poll_queue` — it runs on the Tk main
     thread, never a background thread, and when it starts a sync it does so by
     calling through `_on_refresh_clicked`, the same main-thread entry point a
@@ -97,6 +97,7 @@ import logging
 import queue
 import sys
 import threading
+import time
 import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
@@ -238,6 +239,9 @@ class AgentWindow:
         self._schedule_periodic_sync()
         # «Синхронизировать» pressed on the site: a short poll asks the server once a minute.
         self._site_poll_in_flight = False
+        # time.monotonic() when the last sync run ended — a site «Синхронизировать» press right after a sync is
+        # skipped (constants.RECENT_SYNC_SKIP_SECONDS), see `_on_site_sync_requested`.
+        self._last_sync_finished_at: Optional[float] = None
         self.root.after(_SITE_POLL_INTERVAL_MS, self._on_site_poll_tick)
         # One sync shortly after the window opens, however it was launched (quick
         # 260925-qhs — implements Phase 40 D-21's premise; never tied to --minimized).
@@ -796,10 +800,14 @@ class AgentWindow:
                 event = self._queue.get_nowait()
                 if isinstance(event, _SyncFinishedSentinel):
                     self._sync_in_flight = False
+                    self._last_sync_finished_at = time.monotonic()
                     self._evaluate_attention()
                     continue
                 if isinstance(event, _TrayCommand):
                     self._handle_tray_command(event.command)
+                    continue
+                if isinstance(event, _SiteSyncRequested):
+                    self._on_site_sync_requested()
                     continue
                 if isinstance(event, _SitePollFinished):
                     self._site_poll_in_flight = False
@@ -819,7 +827,7 @@ class AgentWindow:
     # -----------------------------------------------------------------
     def _schedule_periodic_sync(self) -> None:
         """
-        Schedules the NEXT hourly tick via `root.after`, using
+        Schedules the NEXT periodic (daily) tick via `root.after`, using
         `agent.constants.SYNC_INTERVAL_SECONDS` converted to milliseconds — never
         a literal. Called once from `__init__` for the very first tick, and
         again by `_on_periodic_tick` itself after every subsequent tick, so the
@@ -830,7 +838,7 @@ class AgentWindow:
         `agent.constants.STARTUP_SYNC_DELAY_SECONDS` after the window opens (quick
         260925-qhs). Until then this docstring claimed "the window's own startup
         already triggers the first sync run" — that was false in code: nothing
-        synced until this hourly tick, which broke the unattended logon chain.
+        synced until this periodic tick, which broke the unattended logon chain.
 
         Runs regardless of whether autostart is enabled or how the program was
         launched — see `agent/constants.py`'s own docstring for why the timer is
@@ -879,13 +887,31 @@ class AgentWindow:
         try:
             if client.fetch_sync_request():
                 logger.info("site requested a sync")
-                self._queue.put(_TrayCommand(tray.CMD_SYNC_NOW))
+                self._queue.put(_SiteSyncRequested())
         except api_client.AgentApiError as exc:
             logger.debug("site sync poll failed: %s", exc)
         except Exception:  # noqa: BLE001 — a poll must never take the program down
             logger.exception("site sync poll: unexpected error")
         finally:
             self._queue.put(_SitePollFinished())
+
+    def _on_site_sync_requested(self) -> None:
+        """
+        Main thread: the owner pressed «Синхронизировать» on the site. The same press also opens the treedger://sync
+        link, which may already have started (or be running) a sync of its own — so a request that arrives while a
+        sync is in flight, or within `constants.RECENT_SYNC_SKIP_SECONDS` after one ended, is skipped rather than run
+        twice. Otherwise it goes through `_on_refresh_clicked`, the one method that starts a sync worker.
+        """
+        if self._sync_in_flight:
+            logger.info("site sync request skipped: a sync is already running")
+            return
+        if (
+            self._last_sync_finished_at is not None
+            and time.monotonic() - self._last_sync_finished_at < constants.RECENT_SYNC_SKIP_SECONDS
+        ):
+            logger.info("site sync request skipped: a sync just finished")
+            return
+        self._on_refresh_clicked()
 
     def _on_startup_sync(self) -> None:
         """
@@ -895,7 +921,7 @@ class AgentWindow:
         changes only the initial window state). Starts a sync through
         `_on_refresh_clicked`, the one method that starts a worker thread, and only
         when no sync is already in flight; `_on_refresh_clicked`'s own guards (refresh
-        disabled, no pairing yet) still apply. Never reschedules itself — the hourly
+        disabled, no pairing yet) still apply. Never reschedules itself — the periodic
         timer is separate.
         """
         logger.info("startup sync")
@@ -1126,6 +1152,11 @@ class _TrayCommand:
 
 
 @dataclass(frozen=True)
+class _SiteSyncRequested:
+    """Queue-only marker: the site-sync poll found a pending «Синхронизировать» press (handled on the main thread)."""
+
+
+@dataclass(frozen=True)
 class _SitePollFinished:
     """Queue-only marker: the site-sync poll thread is done, so the next tick may start another."""
 
@@ -1191,6 +1222,22 @@ def parse_argv(argv: "list[str]") -> "WindowLaunchOptions":
     return WindowLaunchOptions(minimized=autostart.MINIMIZED_FLAG in argv)
 
 
+SYNC_LINK = "treedger://sync"
+
+
+def is_sync_link_launch(argv: "list[str]") -> bool:
+    """
+    True when Windows started this process through the treedger://sync link (the site's «Синхронизировать» button;
+    the installer registers the treedger: scheme with `"<exe>" "%1"`). Exactly that link is recognised — compared
+    case-insensitively, a trailing slash allowed — and nothing in it is ever read as data: any web page can open a
+    treedger: link, so a link may ask for a sync and nothing else. Never raises.
+
+    Kept out of `WindowLaunchOptions` on purpose (that dataclass carries the window's initial state only): `main()`
+    uses this to decide whether a second copy asks the running one to sync, and to keep a first copy in the tray.
+    """
+    return any(isinstance(arg, str) and arg.strip().lower().rstrip("/") == SYNC_LINK for arg in argv)
+
+
 def main() -> None:
     """
     Acquires the single-instance lock BEFORE any other work — before `parse_argv`,
@@ -1211,7 +1258,11 @@ def main() -> None:
     Closing silently or exiting non-zero would both read as "it didn't work".
     """
     if not single_instance.acquire_single_instance_lock():
-        single_instance.raise_existing_window()
+        if is_sync_link_launch(sys.argv[1:]):
+            # Started from the site's «Синхронизировать»: the running copy syncs instead of showing its window.
+            single_instance.request_sync_in_existing()
+        else:
+            single_instance.raise_existing_window()
         return
 
     # Logging right AFTER the lock (the lock must stay the very first call — the
@@ -1242,7 +1293,9 @@ def main() -> None:
     # Replaces the old `if options.minimized: root.iconify()` — see
     # `AgentWindow.show_initial`'s own docstring for the exact visibility rule and
     # `WindowLaunchOptions`'s docstring for why this remains the flag's only effect.
-    window.show_initial(minimized=options.minimized)
+    # A start through the treedger://sync link stays in the tray like an autostart: the owner is on the site and
+    # wants trades, not a window. The startup sync runs either way (`_on_startup_sync`).
+    window.show_initial(minimized=options.minimized or is_sync_link_launch(sys.argv[1:]))
     root.mainloop()
 
 

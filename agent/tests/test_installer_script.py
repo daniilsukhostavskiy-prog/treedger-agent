@@ -168,6 +168,18 @@ def test_registry_run_value_matches_what_the_program_writes() -> None:
     assert installed == autostart._build_command_line(_PROGRAM_FILES_APP + r"\Treedger.exe")
 
 
+def test_registry_registers_the_treedger_sync_link() -> None:
+    entries = [e for e in _entries("registry") if e.get("subkey", "").lower().startswith(r"software\classes\treedger")]
+    by_key = {(e["subkey"].lower(), e.get("valuename", "")): e for e in entries}
+    root = by_key[(r"software\classes\treedger", "")]
+    assert root.get("root", "").lower() == "hka"
+    assert root["valuedata"] == "URL:Treedger"
+    assert "uninsdeletekey" in _flags(root)
+    assert (r"software\classes\treedger", "URL Protocol") in by_key
+    command = by_key[(r"software\classes\treedger\shell\open\command", "")]
+    assert command["valuedata"] == '"{app}\\Treedger.exe" "%1"'
+
+
 def test_finish_page_launch_is_not_elevated() -> None:
     launches = [e for e in _entries("run") if e.get("filename", "").lower() == r"{app}\treedger.exe"]
     assert len(launches) == 1

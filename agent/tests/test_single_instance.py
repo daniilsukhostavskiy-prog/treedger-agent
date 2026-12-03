@@ -90,6 +90,7 @@ class _FakeUser32:
         self.attach_calls: list[tuple[int, int, bool]] = []
         self.register_window_message_calls: list[str] = []
         self.post_message_calls: list[tuple[int, int]] = []
+        self.post_message_wparams: list[int] = []
         self.allow_set_foreground_calls: list[int] = []
 
     def FindWindowW(self, class_name: object, title: object) -> int:
@@ -116,8 +117,9 @@ class _FakeUser32:
         self.allow_set_foreground_calls.append(pid)
         return True
 
-    def PostMessageW(self, hwnd: int, msg_id: int, _wparam: int, _lparam: int) -> bool:
+    def PostMessageW(self, hwnd: int, msg_id: int, wparam: int, _lparam: int) -> bool:
         self.post_message_calls.append((hwnd, msg_id))
+        self.post_message_wparams.append(wparam)
         return self.post_message_succeeds
 
     def GetForegroundWindow(self) -> int:
@@ -227,6 +229,28 @@ def test_raise_existing_window_uses_tray_window_when_found(
     assert fake_user32.post_message_calls == [(fake_user32.tray_hwnd, 555)]
     # The title-based path must NOT have run.
     assert fake_user32.attach_calls == []
+
+
+def test_request_sync_in_existing_posts_the_sync_wparam_to_the_tray_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(single_instance, "_kernel32", _FakeKernel32())
+    fake_user32 = _FakeUser32(tray_window_found=True)
+    monkeypatch.setattr(single_instance, "_user32", fake_user32)
+
+    assert single_instance.request_sync_in_existing() is True
+    assert fake_user32.post_message_calls == [(fake_user32.tray_hwnd, 555)]
+    assert fake_user32.post_message_wparams == [single_instance.SHOW_WINDOW_WPARAM_SYNC]
+    assert fake_user32.attach_calls == []
+
+
+def test_raise_existing_window_posts_wparam_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(single_instance, "_kernel32", _FakeKernel32())
+    fake_user32 = _FakeUser32(tray_window_found=True)
+    monkeypatch.setattr(single_instance, "_user32", fake_user32)
+
+    single_instance.raise_existing_window()
+    assert fake_user32.post_message_wparams == [0]
 
 
 def test_raise_existing_window_tray_path_returns_false_when_post_fails(

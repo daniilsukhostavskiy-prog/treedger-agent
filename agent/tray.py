@@ -103,6 +103,10 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 TRAY_WINDOW_CLASS = "TreedgerAgentTrayWindow"
 SHOW_WINDOW_MESSAGE_NAME = "TreedgerAgent.ShowWindow"
+# The wParam of that same registered message: 0 (what every older build sends) opens the window; this value asks
+# the running copy to sync instead — sent by a second copy started through the treedger://sync link. An older
+# running copy that does not know it simply opens its window, which is still a sensible answer.
+SHOW_WINDOW_WPARAM_SYNC = 1
 
 CMD_SYNC_NOW = "sync_now"
 CMD_OPEN_WINDOW = "open_window"
@@ -191,6 +195,11 @@ class MenuEntry(NamedTuple):
     command: "Optional[str]"
     label: str
     checked: bool = False
+
+
+def command_for_show_message(wparam: int) -> str:
+    """What a posted `SHOW_WINDOW_MESSAGE_NAME` asks for: a sync for `SHOW_WINDOW_WPARAM_SYNC`, otherwise the window."""
+    return CMD_SYNC_NOW if wparam == SHOW_WINDOW_WPARAM_SYNC else CMD_OPEN_WINDOW
 
 
 def clamp_text(text: str, limit: int) -> str:
@@ -651,7 +660,7 @@ class TrayIcon:
                 self._try_add_icon()
                 return 0
             if self._show_window_msg and msg == self._show_window_msg:
-                self._safe_sink(CMD_OPEN_WINDOW)
+                self._safe_sink(command_for_show_message(wparam))
                 return 0
             if msg == _WM_TRAY_CALLBACK:
                 action = notify_action(lparam & 0xFFFF)

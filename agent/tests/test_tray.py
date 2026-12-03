@@ -77,6 +77,12 @@ def test_menu_entries_when_unmuted_flips_only_the_sound_item() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_show_message_wparam_maps_to_sync_or_window() -> None:
+    assert tray.command_for_show_message(tray.SHOW_WINDOW_WPARAM_SYNC) == tray.CMD_SYNC_NOW
+    assert tray.command_for_show_message(0) == tray.CMD_OPEN_WINDOW
+    assert tray.command_for_show_message(7) == tray.CMD_OPEN_WINDOW
+
+
 def test_clamp_text_leaves_short_text_unchanged() -> None:
     assert tray.clamp_text("short", 127) == "short"
 

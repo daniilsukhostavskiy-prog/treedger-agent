@@ -86,6 +86,14 @@ Name: "{autodesktop}\Treedger"; Filename: "{app}\Treedger.exe"; Tasks: desktopic
 [Registry]
 ; The SAME value agent/autostart.py writes: name TreedgerAgent, data "<exe>" --minimized.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TreedgerAgent"; ValueData: """{app}\Treedger.exe"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
+; The treedger:// link (since 0.5.0): the site's «Синхронизировать» button opens treedger://sync, which starts the
+; program (or, when it already runs, makes the running copy sync — agent/main.py is_sync_link_launch). Machine-wide
+; (HKA = HKLM here, the install is admin): every Windows user of this computer gets the same handler. The program
+; recognises exactly treedger://sync and ignores anything else in the link.
+Root: HKA; Subkey: "Software\Classes\treedger"; ValueType: string; ValueName: ""; ValueData: "URL:Treedger"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\treedger"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\treedger\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Treedger.exe"",0"
+Root: HKA; Subkey: "Software\Classes\treedger\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Treedger.exe"" ""%1"""
 
 [Run]
 ; runasoriginaluser: the program — and any MetaTrader 5 terminal it later starts — must
