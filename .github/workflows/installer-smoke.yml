@@ -70,6 +70,12 @@ jobs:
           $actual = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "TreedgerAgent" -ErrorAction Stop).TreedgerAgent
           if ($actual -ne $expected) { throw "Run value mismatch: expected [$expected] got [$actual]" }
           Write-Host "Run value OK: $actual"
+          $linkKey = "HKLM:\Software\Classes\treedger\shell\open\command"
+          $linkExpected = "`"$exe`" `"%1`""
+          $linkActual = (Get-ItemProperty -Path $linkKey -ErrorAction Stop).'(default)'
+          if ($linkActual -ne $linkExpected) { throw "treedger:// handler mismatch: expected [$linkExpected] got [$linkActual]" }
+          $proto = Get-ItemProperty -Path "HKLM:\Software\Classes\treedger" -Name "URL Protocol" -ErrorAction Stop
+          Write-Host "treedger:// link OK: $linkActual"
 
       - name: Silent uninstall, then assert Run value gone and %APPDATA% data kept
         shell: pwsh
@@ -91,6 +97,7 @@ jobs:
           $left = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "TreedgerAgent" -ErrorAction SilentlyContinue
           if ($null -ne $left) { throw "Run value still present after uninstall: $($left.TreedgerAgent)" }
           if (-not (Test-Path $marker)) { throw "%APPDATA%\TreedgerAgent was removed - per-user data must be kept" }
+          if (Test-Path "HKLM:\Software\Classes\treedger") { throw "treedger:// link still registered after uninstall" }
           Write-Host "Uninstall OK: files and Run value gone, %APPDATA%\TreedgerAgent kept"
 
       - name: Upload installer logs on failure
